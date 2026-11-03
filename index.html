@@ -93,6 +93,9 @@ select { background: var(--surface-2); border: 1px solid var(--line); border-rad
 .setting output { font-family: var(--font-mono); text-align: right; font-size: .9rem; }
 .setting small { grid-column: 1 / -1; color: var(--muted); }
 .setting input[type=range] { grid-column: 1 / -1; }
+.setting .fine { grid-column: 1 / -1; display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 10px; align-items: center; }
+.setting .fine button { padding: 0; font-size: 1.1rem; }
+.setting .fine input[type=range] { grid-column: auto; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 36px; }
 .check input { width: 20px; height: 20px; accent-color: var(--accent); }
 .hint { font-size: .85rem; color: var(--muted); }
@@ -172,8 +175,12 @@ body.focus .transport.big { grid-template-columns: minmax(0, 1fr); }
   <section id="settings" class="panel settings" aria-label="Settings" hidden>
     <div class="setting">
       <label for="ppc">Reading time per character</label><output id="ppcOut"></output>
-      <input id="ppc" type="range" min="0.01" max="0.15" step="0.01">
-      <small>How long the video waits on each line. Same as pause_per_char in the mpv script.</small>
+      <div class="fine">
+        <button class="small" data-nudge="ppc" data-d="-0.001" aria-label="Less time per character">−</button>
+        <input id="ppc" type="range" min="0.01" max="0.15" step="0.001">
+        <button class="small" data-nudge="ppc" data-d="0.001" aria-label="More time per character">+</button>
+      </div>
+      <small>How long the video waits on each line. Same as pause_per_char in the mpv script. − and + change it by 0.001.</small>
     </div>
     <div class="setting">
       <label for="offset">Reading time offset</label><output id="offsetOut"></output>
@@ -637,11 +644,14 @@ body.focus .transport.big { grid-template-columns: minmax(0, 1fr); }
     $('settings').hidden = !open;
     $('btnSettings').setAttribute('aria-expanded', String(open));
   };
-  const sliders = { ppc: (v) => v.toFixed(2) + ' s', offset: (v) => v.toFixed(2) + ' s', minPause: (v) => v.toFixed(2) + ' s', lead: (v) => v.toFixed(2) + ' s', lag: (v) => v.toFixed(2) + ' s' };
+  const sliders = { ppc: (v) => v.toFixed(3) + ' s', offset: (v) => v.toFixed(2) + ' s', minPause: (v) => v.toFixed(2) + ' s', lead: (v) => v.toFixed(2) + ' s', lag: (v) => v.toFixed(2) + ' s' };
   for (const k of Object.keys(sliders)) {
     const el = $(k);
     el.value = S[k]; $(k + 'Out').textContent = sliders[k](+S[k]);
     el.oninput = () => { S[k] = +el.value; $(k + 'Out').textContent = sliders[k](S[k]); save(); if ((k === 'lead' || k === 'lag') && cues.length) setPtr(resumeAt !== null ? resumeAt : V.currentTime); };
+  }
+  for (const b of document.querySelectorAll('[data-nudge]')) {
+    b.onclick = () => { const el = $(b.dataset.nudge); el.value = (+el.value + +b.dataset.d).toFixed(3); el.oninput(); };
   }
   $('showEn').checked = !!S.showEn;
   $('showEn').onchange = (e) => { S.showEn = e.target.checked; save(); if (shown >= 0 && textShown) showCue(shown); };

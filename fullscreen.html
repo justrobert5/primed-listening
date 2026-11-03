@@ -160,6 +160,9 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
 .setting output { font-family: var(--font-mono); text-align: right; font-size: .85rem; font-variant-numeric: tabular-nums; }
 .setting small { grid-column: 1 / -1; color: var(--sheet-muted); font-size: .82rem; line-height: 1.4; }
 .setting input[type=range] { grid-column: 1 / -1; }
+.setting .fine { grid-column: 1 / -1; display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; gap: 10px; align-items: center; }
+.setting .fine button { padding: 0; font-size: 1.2rem; }
+.setting .fine input[type=range] { grid-column: auto; }
 .note { margin: 0; color: var(--sheet-muted); font-size: .85rem; }
 @media (prefers-reduced-motion: no-preference) {
   .pill { transition: opacity .25s; }
@@ -264,8 +267,12 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
         <h2>Reading time</h2>
         <div class="setting">
           <label for="ppc">Time per character</label><output id="ppcOut"></output>
-          <input id="ppc" type="range" min="0.01" max="0.15" step="0.01">
-          <small>How long Timed mode waits on each line. Same as pause_per_char in the mpv script.</small>
+          <div class="fine">
+            <button class="small" data-nudge="ppc" data-d="-0.001" aria-label="Less time per character">−</button>
+            <input id="ppc" type="range" min="0.01" max="0.15" step="0.001">
+            <button class="small" data-nudge="ppc" data-d="0.001" aria-label="More time per character">+</button>
+          </div>
+          <small>How long Timed mode waits on each line. Same as pause_per_char in the mpv script. − and + change it by 0.001.</small>
         </div>
         <div class="setting">
           <label for="offset">Offset</label><output id="offsetOut"></output>
@@ -792,7 +799,7 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
 
   // ---------- settings ----------
   const secs = (v) => v.toFixed(2) + ' s';
-  const sliders = { ppc: secs, offset: secs, minPause: secs, lead: secs, lag: secs, subSize: (v) => Math.round(v * 100) + '%' };
+  const sliders = { ppc: (v) => v.toFixed(3) + ' s', offset: secs, minPause: secs, lead: secs, lag: secs, subSize: (v) => Math.round(v * 100) + '%' };
   for (const k of Object.keys(sliders)) {
     const el = $(k);
     el.value = S[k]; $(k + 'Out').textContent = sliders[k](+S[k]);
@@ -801,6 +808,9 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
       if ((k === 'lead' || k === 'lag') && cues.length) setPtr(resumeAt !== null ? resumeAt : V.currentTime);
       if (k === 'subSize') layoutSubs();
     };
+  }
+  for (const b of document.querySelectorAll('[data-nudge]')) {
+    b.onclick = () => { const el = $(b.dataset.nudge); el.value = (+el.value + +b.dataset.d).toFixed(3); el.oninput(); };
   }
   const redraw = () => { if (shown >= 0 && textShown) showCue(shown); };
   $('showEn').checked = !!S.showEn;
