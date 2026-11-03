@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#000000"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<title>Primed Listening Fullscreen</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Sans:wght@500;600&display=swap">
+<style>
+/* Layout: a setup card, then the video fills the whole screen; subtitles sit on the video like a streaming app,
+   a single tap toggles pause, holding opens a side sheet with every setting. */
+:root {
+  --bg: #f2f4f7;
+  --surface: #ffffff;
+  --surface-2: #e6eaf0;
+  --line: #d3d9e2;
+  --fg: #16202c;
+  --muted: #5b6878;
+  --accent: #9a5b00;
+  --on-accent: #ffffff;
+  /* the video screen and its sheet look the same in both themes */
+  --video-bg: #000000;
+  --sub-fg: #ffffff;
+  --sub-fg-2: #e9e4d6;
+  --sub-edge: #000000;
+  --sub-box: rgba(0, 0, 0, .62);
+  --sheet: rgba(18, 22, 28, .94);
+  --sheet-2: #2a313b;
+  --sheet-line: #3a434f;
+  --sheet-fg: #eef1f5;
+  --sheet-muted: #9aa6b4;
+  --sheet-accent: #f2b24c;
+  --sheet-on-accent: #1a1204;
+  --scrim: rgba(0, 0, 0, .35);
+  --pill: rgba(0, 0, 0, .55);
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-sub: "Noto Sans", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f151d; --surface: #17202b; --surface-2: #212c39; --line: #2c3948;
+    --fg: #e8edf3; --muted: #93a1b1; --accent: #f2b24c; --on-accent: #1a1204;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f151d; --surface: #17202b; --surface-2: #212c39; --line: #2c3948;
+  --fg: #e8edf3; --muted: #93a1b1; --accent: #f2b24c; --on-accent: #1a1204;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+body {
+  margin: 0;
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.45;
+  padding-block: 12px 28px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  -webkit-tap-highlight-color: transparent;
+}
+body.playing { overflow: hidden; background: var(--video-bg); }
+main { max-width: 760px; margin-inline: auto; display: grid; gap: 14px; }
+h1 { font-size: 1.15rem; font-weight: 600; margin: 0; letter-spacing: .01em; }
+button, select, input { font: inherit; color: inherit; }
+button {
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px;
+  min-height: 44px; padding: 0 14px; cursor: pointer; font-weight: 500; white-space: nowrap;
+}
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+.panel p { margin: 0; color: var(--muted); max-width: 65ch; }
+.slots { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.slots li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.slots .label { color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; }
+.slots .name { font-family: var(--font-mono); font-size: .85rem; overflow-wrap: anywhere; }
+.slots .name.empty { color: var(--muted); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.gestures { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.gestures li { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 10px; color: var(--muted); }
+.gestures b { color: var(--fg); font-weight: 500; }
+.hint { font-size: .85rem; color: var(--muted); }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+/* ---------- the video screen ---------- */
+.screen { position: fixed; inset: 0; background: var(--video-bg); overflow: hidden; z-index: 5; }
+.screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--video-bg); }
+.subs {
+  position: absolute; left: 5%; width: 90%; bottom: 8%;
+  display: flex; flex-direction: column; align-items: center; gap: .12em;
+  text-align: center; pointer-events: none; font-size: 22px;
+}
+.sub {
+  margin: 0; font-family: var(--font-sub); font-weight: 500; line-height: 1.28; color: var(--sub-fg);
+  white-space: pre-line; overflow-wrap: anywhere; text-wrap: balance; max-width: 100%;
+  text-shadow:
+    .055em 0 0 var(--sub-edge), -.055em 0 0 var(--sub-edge), 0 .055em 0 var(--sub-edge), 0 -.055em 0 var(--sub-edge),
+    .04em .04em 0 var(--sub-edge), -.04em -.04em 0 var(--sub-edge), .04em -.04em 0 var(--sub-edge), -.04em .04em 0 var(--sub-edge),
+    0 .08em .18em var(--sub-edge);
+}
+.sub.under { font-size: .84em; color: var(--sub-fg-2); }
+.subs.box .sub { text-shadow: none; }
+.subs.box .sub span {
+  background: var(--sub-box); padding: .04em .32em; border-radius: .12em;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.tap {
+  position: absolute; inset: 0; touch-action: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.pill {
+  position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none;
+  background: var(--pill); color: var(--sub-fg); border-radius: 999px; padding: 6px 14px;
+  font-size: .9rem; white-space: nowrap; max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis;
+}
+.start-hint { top: 50%; transform: translate(-50%, -50%); }
+.flash { top: calc(14px + env(safe-area-inset-top, 0px)); font-family: var(--font-mono); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.lost {
+  position: absolute; inset: 0; display: grid; place-items: center; z-index: 15; background: var(--scrim);
+  padding: 16px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px));
+}
+.lost-card { background: var(--sheet); color: var(--sheet-fg); border-radius: 12px; padding: 18px; display: grid; gap: 14px; max-width: 26rem; }
+.lost-card p { margin: 0; }
+
+/* ---------- menu sheet (opened by holding the screen) ---------- */
+.menu-wrap { position: absolute; inset: 0; z-index: 20; background: var(--scrim); display: flex; justify-content: flex-end; }
+.menu {
+  width: min(420px, 100%); height: 100%; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--sheet); color: var(--sheet-fg); color-scheme: dark;
+  padding-block: calc(14px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-bottom, 0px));
+  padding-left: 16px; padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 18px; align-content: start;
+}
+.menu button { background: var(--sheet-2); border-color: var(--sheet-line); color: var(--sheet-fg); min-height: 48px; }
+.menu button.small { min-height: 40px; }
+.menu select { min-height: 44px !important; }
+.menu input[type=range] { min-height: 40px !important; }
+.menu button.primary { background: var(--sheet-accent); border-color: var(--sheet-accent); color: var(--sheet-on-accent); }
+.menu button:focus-visible, .menu input:focus-visible, .menu select:focus-visible { outline-color: var(--sheet-accent); }
+.menu select { background: var(--sheet-2); border: 1px solid var(--sheet-line); border-radius: 8px; min-height: 36px; padding: 0 8px; color: var(--sheet-fg); }
+.menu input[type=range] { width: 100%; accent-color: var(--sheet-accent); min-height: 32px; margin: 0; }
+.menu input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--sheet-accent); flex: none; }
+.menu-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.menu-head .file { font-family: var(--font-mono); font-size: .8rem; color: var(--sheet-muted); overflow-wrap: anywhere; min-width: 0; }
+.group { display: grid; gap: 10px; }
+.group h2 { margin: 0; font-size: .72rem; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--sheet-muted); }
+.seek { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: .8rem; color: var(--sheet-muted); font-variant-numeric: tabular-nums; }
+.lines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.cue-info { font-family: var(--font-mono); font-size: .8rem; color: var(--sheet-muted); font-variant-numeric: tabular-nums; }
+.field { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
+.field > span { font-weight: 500; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.setting { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem; gap: 2px 10px; align-items: center; }
+.setting label { font-weight: 500; }
+.setting output { font-family: var(--font-mono); text-align: right; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.setting small { grid-column: 1 / -1; color: var(--sheet-muted); font-size: .82rem; line-height: 1.4; }
+.setting input[type=range] { grid-column: 1 / -1; }
+.note { margin: 0; color: var(--sheet-muted); font-size: .85rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .pill { transition: opacity .25s; }
+}
+</style>
+</head>
+<body>
+
+<main id="setup">
+  <header class="top">
+    <h1>Primed Listening Fullscreen</h1>
+    <button id="btnNormal" class="small">Normal player</button>
+  </header>
+  <section class="panel" aria-label="Choose files">
+    <p>Choose the video and its German subtitle file, plus the English file if you have one. The video then fills the screen and the subtitles appear on it like on a streaming app. Nothing is uploaded; the files play straight from this phone.</p>
+    <div class="row"><button id="pickAll" class="primary">Choose files</button></div>
+    <ul class="slots">
+      <li><span class="label">Video</span><span id="nameVideo" class="name empty">none yet</span><button class="small" data-pick="video">Pick</button></li>
+      <li><span class="label">German</span><span id="nameDe" class="name empty">none yet</span><button class="small" data-pick="de">Pick</button></li>
+      <li><span class="label">English</span><span id="nameEn" class="name empty">optional</span><button class="small" data-pick="en">Pick</button></li>
+    </ul>
+    <p class="hint">In the picker you can select the .mp4 and both .srt files together. Names ending in .en.srt are treated as English.</p>
+    <div class="row"><button id="startBtn" class="primary" disabled>Start</button></div>
+  </section>
+  <section class="panel" aria-label="How to control the video">
+    <ul class="gestures">
+      <li><b>Tap</b><span>Pause or play. Nothing else appears on the screen.</span></li>
+      <li><b>Hold</b><span>Open the menu: seek, previous or next line, Manual or Timed, reading time, phone delay and the subtitle look.</span></li>
+      <li><b>Swipe</b><span>Left for the next line, right for the previous one.</span></li>
+    </ul>
+  </section>
+</main>
+
+<div id="screen" class="screen" hidden>
+  <video id="video" playsinline preload="auto" disablepictureinpicture disableremoteplayback></video>
+  <div id="subs" class="subs">
+    <p id="de" class="sub" hidden><span></span></p>
+    <p id="en" class="sub" hidden><span></span></p>
+  </div>
+  <div id="tap" class="tap" aria-label="Tap to pause or play, hold for the menu"></div>
+  <div id="startHint" class="pill start-hint" hidden>Tap to play · hold for the menu</div>
+  <div id="flash" class="pill flash" hidden></div>
+
+  <div id="lost" class="lost" hidden>
+    <div class="lost-card">
+      <p id="lostMsg"></p>
+      <div class="row"><button id="btnRelink" class="primary">Choose the video again</button></div>
+    </div>
+  </div>
+
+  <div id="menuWrap" class="menu-wrap" hidden>
+    <aside class="menu" aria-label="Menu">
+      <div class="menu-head">
+        <span id="menuFile" class="file"></span>
+        <button id="btnClose" class="small">Close</button>
+      </div>
+
+      <div class="group">
+        <div class="seek">
+          <span id="tNow">0:00</span>
+          <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Seek">
+          <span id="tEnd">0:00</span>
+        </div>
+        <div class="lines">
+          <button id="btnPrev">Previous</button>
+          <button id="btnReplay">Replay</button>
+          <button id="btnNext">Next</button>
+        </div>
+        <span id="cueInfo" class="cue-info">Line 0 of 0</span>
+      </div>
+
+      <div class="group">
+        <h2>Playback</h2>
+        <label class="field"><span>Mode</span>
+          <select id="manual">
+            <option value="timed">Timed: resumes by itself</option>
+            <option value="manual">Manual: waits for a tap</option>
+          </select>
+        </label>
+        <label class="field"><span>Speed</span>
+          <select id="speed">
+            <option value="0.75">0.75x</option><option value="0.9">0.9x</option><option value="1" selected>1x</option>
+            <option value="1.1">1.1x</option><option value="1.25">1.25x</option>
+          </select>
+        </label>
+        <label class="check"><input id="primedOn" type="checkbox"> Primed mode (pause before each line)</label>
+        <p class="note">Off: the video plays straight through with normal subtitles.</p>
+      </div>
+
+      <div class="group">
+        <h2>Subtitles</h2>
+        <label class="check"><input id="showEn" type="checkbox"> Show the English text</label>
+        <label class="check"><input id="showDe" type="checkbox"> Show the German text</label>
+        <div class="setting">
+          <label for="subSize">Size</label><output id="subSizeOut"></output>
+          <input id="subSize" type="range" min="0.6" max="1.8" step="0.05">
+        </div>
+        <label class="check"><input id="subBox" type="checkbox"> Dark box behind the text</label>
+      </div>
+
+      <div class="group">
+        <h2>Reading time</h2>
+        <div class="setting">
+          <label for="ppc">Time per character</label><output id="ppcOut"></output>
+          <input id="ppc" type="range" min="0.01" max="0.15" step="0.01">
+          <small>How long Timed mode waits on each line. Same as pause_per_char in the mpv script.</small>
+        </div>
+        <div class="setting">
+          <label for="offset">Offset</label><output id="offsetOut"></output>
+          <input id="offset" type="range" min="0" max="2" step="0.05">
+          <small>Seconds subtracted from every pause.</small>
+        </div>
+        <div class="setting">
+          <label for="minPause">Shortest pause</label><output id="minPauseOut"></output>
+          <input id="minPause" type="range" min="0.25" max="3" step="0.05">
+        </div>
+      </div>
+
+      <div class="group">
+        <h2>Timing</h2>
+        <div class="setting">
+          <label for="lead">Stop before the line</label><output id="leadOut"></output>
+          <input id="lead" type="range" min="0" max="1" step="0.05">
+          <small>The video stops this many seconds before the subtitle starts. Keep 0.20 for subtitles made with primed_retime.py; a higher value cuts off the end of the previous sentence.</small>
+        </div>
+        <div class="setting">
+          <label for="lag">Phone audio delay</label><output id="lagOut"></output>
+          <input id="lag" type="range" min="-0.3" max="0.3" step="0.01">
+          <small>Start of the next sentence slips through: raise it. End of the previous sentence cut off: lower it, below 0 if needed.</small>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2>Screen</h2>
+        <label class="check"><input id="swipe" type="checkbox"> Swipe left or right to change line</label>
+        <label class="check"><input id="landscape" type="checkbox"> Turn to landscape in full screen</label>
+        <div class="row">
+          <button id="btnFs">Full screen</button>
+          <button id="btnFiles">Other files</button>
+          <button id="btnNormal2">Normal player</button>
+        </div>
+        <p id="fsNote" class="note" hidden>Full screen isn't available here. Turn the phone sideways for the biggest picture.</p>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const V = $('video');
+  const DEF = {
+    ppc: 0.05, offset: 0.3, minPause: 0.6, lead: 0.20,
+    // the S23 speaker keeps playing ~0.1-0.15 s after pause(), so phones stop that much early
+    lag: /Android/i.test(navigator.userAgent) ? 0.15 : 0,
+    showDe: false, showEn: true, primed: true, speed: 1, manual: false,
+    subSize: 1, subBox: false, swipe: true, landscape: true,
+  };
+  const S = Object.assign({}, DEF);
+  try {
+    const own = localStorage.getItem('plf-settings');
+    if (own) Object.assign(S, JSON.parse(own));
+    else {
+      // first visit: start from what the normal player (same artifact) is set to
+      const n = JSON.parse(localStorage.getItem('pl-settings') || '{}');
+      for (const k of ['ppc', 'offset', 'minPause', 'lead', 'lag', 'showDe', 'showEn', 'primed', 'speed', 'manual']) if (k in n) S[k] = n[k];
+    }
+  } catch (e) {}
+  const save = () => { try { localStorage.setItem('plf-settings', JSON.stringify(S)); } catch (e) {} };
+
+  const files = { video: null, de: null, en: null };
+  let cues = [];
+  let ptr = 0;            // next cue to trigger
+  let shown = -1;         // cue currently on screen
+  let mode = 'idle';      // idle | reading | locked
+  let timer = null;
+  let resumeAt = null;    // where playback continues after a pause made `lag` early
+  let seekTimer = null;
+  let objectUrl = null;
+  let wake = null;
+  let dragging = false;
+  let textShown = false;
+
+  // ---------- subtitles ----------
+  function parseSubs(txt) {
+    txt = txt.replace(/^﻿/, '').replace(/\r/g, '');
+    const out = [];
+    for (const blk of txt.split(/\n{2,}/)) {
+      const lines = blk.split('\n');
+      const k = lines.findIndex((l) => l.includes('-->'));
+      if (k < 0) continue;
+      const m = lines[k].match(/(?:(\d+):)?(\d+):(\d+)[.,](\d+)\s*-->\s*(?:(\d+):)?(\d+):(\d+)[.,](\d+)/);
+      if (!m) continue;
+      const tm = (h, mi, s, f) => (+h || 0) * 3600 + +mi * 60 + +s + +('0.' + f);
+      const text = lines.slice(k + 1).join('\n').replace(/<[^>]+>/g, '').replace(/\{[^}]*\}/g, '').trim();
+      if (!text) continue;
+      out.push({ s: tm(m[1], m[2], m[3], m[4]), e: tm(m[5], m[6], m[7], m[8]), t: text, tr: '' });
+    }
+    return out.sort((a, b) => a.s - b.s);
+  }
+  function pairTranslation(de, en) {
+    if (!en.length) return;
+    if (en.length === de.length) { de.forEach((c, i) => { c.tr = en[i].t; }); return; }
+    de.forEach((c) => {
+      const mid = (c.s + c.e) / 2;
+      let best = null, bd = Infinity;
+      for (const x of en) {
+        const d = mid >= x.s && mid <= x.e ? 0 : Math.min(Math.abs(mid - x.s), Math.abs(mid - x.e));
+        if (d < bd) { bd = d; best = x; }
+      }
+      if (best && bd < 2) c.tr = best.t;
+    });
+  }
+  function visibleChars(t) {
+    t = t.replace(/\{[^}]*\}/g, '').replace(/\([^)]*\)/g, '').replace(/（[^）]*）/g, '').replace(/\s+/g, '');
+    return Array.from(t).length;
+  }
+  function cueAt(t) {
+    for (let i = 0; i < cues.length; i++) if (t >= cues[i].s && t <= cues[i].e) return i;
+    return -1;
+  }
+  function setPtr(t) {
+    let lo = 0, hi = cues.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (cues[m].s - S.lead - S.lag > t) hi = m; else lo = m + 1; }
+    ptr = lo;
+  }
+
+  // ---------- display ----------
+  const fmt = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60); return m + ':' + String(s).padStart(2, '0'); };
+  function setSub(el, text) { el.hidden = !text; el.firstChild.textContent = text; }
+  function showCue(i) {
+    shown = i;
+    textShown = true;
+    const c = cues[i];
+    const de = S.showDe && c.t ? joinLines(c.t) : '';
+    const en = S.showEn && c.tr ? joinLines(c.tr) : '';
+    setSub($('de'), de);
+    setSub($('en'), en);
+    $('en').classList.toggle('under', !!de);
+    updateInfo();
+  }
+  // Subtitle files break lines at clause boundaries; let the text flow and wrap like a streaming
+  // app instead (dialogue lines that start with a dash keep their breaks).
+  function joinLines(t) {
+    const lines = t.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (lines.length > 1 && lines.every((l) => /^[-–—]/.test(l))) return lines.join('\n');
+    return lines.join(' ');
+  }
+  function hideText() {
+    textShown = false;
+    $('de').hidden = true; $('en').hidden = true;
+  }
+  function updateInfo() {
+    if ($('menuWrap').hidden) return;
+    $('cueInfo').textContent = 'Line ' + (curIndex() + 1) + ' of ' + cues.length;
+  }
+  function curIndex() {
+    if (mode !== 'idle' && shown >= 0) return shown;
+    if (!S.primed) { const i = cueAt(V.currentTime); if (i >= 0) return i; }
+    return Math.min(ptr, cues.length) - 1;
+  }
+
+  // Put the subtitles on the picture itself (the video is letterboxed with object-fit: contain);
+  // when the phone is upright and there is a tall black band under the video, use that band.
+  function layoutSubs() {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const ar = V.videoWidth && V.videoHeight ? V.videoWidth / V.videoHeight : 16 / 9;
+    let w = vw, h = vw / ar;
+    if (h > vh) { h = vh; w = vh * ar; }
+    const top = (vh - h) / 2, left = (vw - w) / 2, below = vh - top - h;
+    const fs = Math.min(44, Math.max(16, w * 0.036)) * S.subSize;
+    const el = $('subs');
+    el.style.fontSize = fs + 'px';
+    el.style.left = (left + w * 0.05) + 'px';
+    el.style.width = (w * 0.9) + 'px';
+    if (below > vh * 0.18 && below > fs * 4) {
+      el.style.top = (top + h + fs * 0.8) + 'px';
+      el.style.bottom = 'auto';
+    } else {
+      el.style.top = 'auto';
+      el.style.bottom = 'calc(' + (below + h * 0.07) + 'px + env(safe-area-inset-bottom, 0px))';
+    }
+    el.classList.toggle('box', !!S.subBox);
+  }
+  window.addEventListener('resize', layoutSubs);
+
+  let flashTimer = null;
+  function flash(text) {
+    const f = $('flash');
+    f.textContent = text; f.hidden = false;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { f.hidden = true; }, 900);
+  }
+
+  // ---------- primed logic ----------
+  function enterReading(i) {
+    const c = cues[i];
+    clearTimeout(timer);
+    mode = S.manual ? 'locked' : 'reading';
+    V.pause();
+    // Stopped `lag` early: the phone plays on up to the stop point by itself (a negative lag just
+    // stops later, with nothing to skip). Jump there only after that audio is out (an immediate
+    // seek could cut it short and clip the previous sentence), and only forward, so nothing
+    // already heard is played twice.
+    const target = c.s - S.lead;
+    clearTimeout(seekTimer);
+    resumeAt = S.lag > 0 && target - V.currentTime > 0.01 ? target : null;
+    if (resumeAt !== null) seekTimer = setTimeout(applyResumeAt, 300);
+    showCue(i);
+    if (!S.manual) {
+      const dur = Math.max(S.minPause, visibleChars(c.t || c.tr) * S.ppc - S.offset);
+      timer = setTimeout(resume, dur * 1000);
+    }
+  }
+  function applyResumeAt() {
+    clearTimeout(seekTimer);
+    if (resumeAt !== null && V.paused && resumeAt > V.currentTime) V.currentTime = resumeAt;
+    resumeAt = null;
+  }
+  function dropResumeAt() { clearTimeout(seekTimer); resumeAt = null; }
+  function lock() {
+    clearTimeout(timer);
+    mode = 'locked';
+  }
+  function resume() {
+    clearTimeout(timer);
+    mode = 'idle';
+    if (S.primed) hideText();
+    playWanted = Date.now();
+    if (V.error) { recover(); return; }
+    applyResumeAt();
+    const p = V.play();
+    if (p && p.catch) p.catch(() => { $('startHint').hidden = false; });
+  }
+  function tick() {
+    if (!S.primed || mode !== 'idle' || V.paused || V.seeking || !cues.length) return;
+    const t = V.currentTime;
+    while (ptr < cues.length && cues[ptr].s - S.lead - S.lag <= t + 0.005) {
+      const i = ptr++;
+      if (visibleChars(cues[i].t || cues[i].tr) < 2) continue;
+      enterReading(i);
+      return;
+    }
+  }
+  setInterval(tick, 10);
+
+  function toggle() {
+    if (mode === 'reading') lock();
+    else if (mode === 'locked') resume();
+    else if (V.error) { playWanted = Date.now(); recover(); }
+    else if (V.paused) resume();
+    else V.pause();
+  }
+  function goTo(i, reading) {
+    if (!cues.length) return;
+    i = Math.max(0, Math.min(cues.length - 1, i));
+    clearTimeout(timer);
+    dropResumeAt();
+    mode = 'idle';
+    V.currentTime = Math.max(0, cues[i].s - S.lead);
+    ptr = i + 1;
+    flash('Line ' + (i + 1) + ' of ' + cues.length);
+    if (reading) enterReading(i);
+    else resume();
+  }
+  const prevLine = () => goTo(Math.max(0, curIndex() - 1), true);
+  const nextLine = () => goTo(curIndex() + 1, true);
+  function replayLine() { const i = curIndex(); if (i < 0) { V.currentTime = 0; setPtr(0); resume(); } else goTo(i, false); }
+  $('btnPrev').onclick = () => { closeMenu(); prevLine(); };
+  $('btnNext').onclick = () => { closeMenu(); nextLine(); };
+  $('btnReplay').onclick = () => { closeMenu(); replayLine(); };
+
+  V.addEventListener('pause', () => {
+    if (mode === 'idle' && S.primed) {
+      const i = cueAt(V.currentTime) >= 0 ? cueAt(V.currentTime) : ptr - 1;
+      if (i >= 0 && !V.ended) showCue(i);
+    }
+  });
+  V.addEventListener('play', () => {
+    $('startHint').hidden = true;
+    requestWake();
+    if (mode === 'idle' && S.primed) hideText();
+  });
+  V.addEventListener('ended', () => { if (currentKey) setPos(currentKey, 0); });
+  V.addEventListener('error', () => { if (V.getAttribute('src')) recover(); });
+  V.addEventListener('timeupdate', () => {
+    if (!pendingResume && V.currentTime > 0) lastTime = V.currentTime;
+    if (currentKey && !pendingResume && Math.abs(V.currentTime - lastSaved) >= 5) { lastSaved = V.currentTime; setPos(currentKey, V.currentTime); }
+    if (!S.primed) {
+      const i = cueAt(V.currentTime);
+      if (i >= 0) { if (i !== shown || !textShown) showCue(i); } else if (textShown) hideText();
+    }
+    if (!$('menuWrap').hidden) syncTime();
+  });
+  V.addEventListener('loadedmetadata', () => {
+    $('seek').max = V.duration; $('tEnd').textContent = fmt(V.duration); V.playbackRate = S.speed;
+    layoutSubs();
+    if (pendingResume && pendingResume < V.duration - 10) { V.currentTime = pendingResume; setPtr(pendingResume); }
+    pendingResume = 0;
+    if (replayAfterLoad) { replayAfterLoad = false; resume(); }
+  });
+
+  // ---------- gestures: tap = pause/play, hold = menu, swipe = line ----------
+  const HOLD_MS = 550;
+  let g = null;
+  const tap = $('tap');
+  tap.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    g = { id: e.pointerId, x: e.clientX, y: e.clientY, held: false };
+    g.timer = setTimeout(() => { if (g) { g.held = true; openMenu(); } }, HOLD_MS);
+  });
+  tap.addEventListener('pointermove', (e) => {
+    if (!g || e.pointerId !== g.id) return;
+    if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > 12) clearTimeout(g.timer);
+  });
+  tap.addEventListener('pointerup', (e) => {
+    if (!g || e.pointerId !== g.id) return;
+    clearTimeout(g.timer);
+    const dx = e.clientX - g.x, dy = e.clientY - g.y, held = g.held;
+    g = null;
+    if (held) return;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { if (S.swipe) { if (dx < 0) nextLine(); else prevLine(); } return; }
+    if (Math.hypot(dx, dy) < 16) toggle();
+  });
+  tap.addEventListener('pointercancel', () => { if (g) clearTimeout(g.timer); g = null; });
+  $('screen').addEventListener('contextmenu', (e) => { if (e.target === tap) e.preventDefault(); });
+
+  // ---------- menu ----------
+  function openMenu() {
+    if (mode === 'reading') lock();
+    else if (mode === 'idle' && !V.paused) V.pause();
+    try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
+    $('menuWrap').hidden = false;
+    $('menuFile').textContent = files.video ? files.video.name : '';
+    syncTime(); updateInfo(); syncFs();
+  }
+  function closeMenu() { $('menuWrap').hidden = true; }
+  function syncTime() {
+    if (!dragging) $('seek').value = V.currentTime;
+    $('tNow').textContent = fmt(dragging ? +$('seek').value : V.currentTime);
+    updateInfo();
+  }
+  $('btnClose').onclick = closeMenu;
+  $('menuWrap').addEventListener('click', (e) => { if (e.target === $('menuWrap')) closeMenu(); });
+  $('seek').addEventListener('input', () => { dragging = true; $('tNow').textContent = fmt(+$('seek').value); });
+  $('seek').addEventListener('change', () => {
+    dragging = false;
+    const t = +$('seek').value;
+    clearTimeout(timer); dropResumeAt(); mode = 'idle';
+    V.currentTime = t; setPtr(t);
+    if (S.primed) hideText();
+    updateInfo();
+  });
+
+  // ---------- full screen ----------
+  const fsEnabled = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+  const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+  function enterFs() {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!fsEnabled || !req) return;
+    try {
+      const p = req.call(el, { navigationUI: 'hide' });
+      if (p && p.then) p.then(lockOrientation, () => {}); else lockOrientation();
+    } catch (e) {}
+  }
+  function lockOrientation() {
+    try { if (S.landscape && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
+  }
+  function exitFs() {
+    if (!fsElement()) return;
+    try { const p = (document.exitFullscreen || document.webkitExitFullscreen).call(document); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+  }
+  function syncFs() {
+    $('btnFs').hidden = !fsEnabled;
+    $('fsNote').hidden = fsEnabled;
+    $('btnFs').textContent = fsElement() ? 'Leave full screen' : 'Full screen';
+  }
+  $('btnFs').onclick = () => { if (fsElement()) exitFs(); else { enterFs(); closeMenu(); } };
+  document.addEventListener('fullscreenchange', () => { syncFs(); layoutSubs(); });
+  document.addEventListener('webkitfullscreenchange', () => { syncFs(); layoutSubs(); });
+
+  async function requestWake() {
+    try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (!V.paused) requestWake();
+    if (recoverOnShow) { recoverOnShow = false; recover(); }
+  });
+
+  // ---------- getting the video back after a long break ----------
+  // After a few hours in the background Android can shut down the video decoder or take back
+  // this page's access to the picked file. Reload the same file at the same spot instead of
+  // giving up; only if the file can no longer be read, ask for the video again (subtitles stay).
+  let lastTime = 0, playWanted = 0, replayAfterLoad = false;
+  let failures = 0, lastFail = 0, recovering = false, recoverOnShow = false, lostAt = 0;
+  async function recover() {
+    if (recovering || !files.video) return;
+    if (document.visibilityState !== 'visible') { recoverOnShow = true; return; }
+    const t = V.currentTime || lastTime;
+    const replay = Date.now() - playWanted < 3000;
+    if (Date.now() - lastFail > 60000) failures = 0;
+    lastFail = Date.now();
+    if (++failures > 2) return showLost(t, 'This video keeps stopping with an error.');
+    recovering = true;
+    let readable = true;
+    try { await files.video.slice(0, 1).arrayBuffer(); } catch (e) { readable = false; }
+    recovering = false;
+    if (!readable) return showLost(t, 'The phone stopped letting this page read the video.');
+    loadVideo(files.video, t, replay);
+  }
+  function loadVideo(file, t, replay) {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(file);
+    pendingResume = t;
+    replayAfterLoad = replay;
+    V.src = objectUrl;
+  }
+  function showLost(t, why) {
+    lostAt = t;
+    V.pause(); clearTimeout(timer); mode = 'idle';
+    $('lostMsg').textContent = why + ' Choose the same video again to carry on from ' + fmt(t) + '.';
+    $('lost').hidden = false;
+  }
+  $('btnRelink').onclick = () => pick('relink');
+
+  document.addEventListener('keydown', (e) => {
+    if ($('screen').hidden) return;
+    if (!$('menuWrap').hidden) { if (e.key === 'Escape' || e.key === 'm') closeMenu(); return; }
+    if (/^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); toggle(); }
+    else if (e.key === 'ArrowLeft') prevLine();
+    else if (e.key === 'ArrowRight') nextLine();
+    else if (e.key === 'r') replayLine();
+    else if (e.key === 'm') openMenu();
+    else if (e.key === 'f') { if (fsElement()) exitFs(); else enterFs(); }
+  });
+
+  // ---------- file picking ----------
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  let pickMode = 'all';
+  function pick(kind) {
+    pickMode = kind;
+    picker.multiple = kind === 'all';
+    picker.accept = kind === 'video' || kind === 'relink' ? 'video/*' : '';
+    picker.value = '';
+    picker.click();
+  }
+  const isVideo = (f) => (f.type || '').startsWith('video/') || /\.(mp4|m4v|mkv|webm|mov)$/i.test(f.name);
+  const isSub = (f) => /\.(srt|vtt)$/i.test(f.name);
+  const isEn = (f) => /(^|[._\-\s])(en|eng|english)\.(srt|vtt)$/i.test(f.name);
+  picker.onchange = () => {
+    const list = Array.from(picker.files || []);
+    if (pickMode === 'relink') {
+      if (!list[0]) return;
+      files.video = list[0];
+      currentKey = 'f:' + files.video.name + ':' + files.video.size;
+      $('lost').hidden = true; failures = 0;
+      loadVideo(files.video, lostAt, false);
+    } else if (pickMode === 'all') {
+      for (const f of list) {
+        if (isVideo(f)) files.video = f;
+        else if (isSub(f)) { if (isEn(f)) files.en = f; else if (!files.de || /(^|[._\-\s])de\.(srt|vtt)$/i.test(f.name)) files.de = f; }
+      }
+    } else if (list[0]) files[pickMode] = list[0];
+    refreshSlots();
+  };
+  document.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => pick(b.dataset.pick); });
+  $('pickAll').onclick = () => pick('all');
+  function refreshSlots() {
+    for (const [k, id] of [['video', 'nameVideo'], ['de', 'nameDe'], ['en', 'nameEn']]) {
+      const el = $(id), f = files[k];
+      el.textContent = f ? f.name : (k === 'en' ? 'optional' : 'none yet');
+      el.classList.toggle('empty', !f);
+    }
+    $('startBtn').disabled = !(files.video && (files.de || files.en));
+  }
+
+  // ---------- starting a video ----------
+  let currentKey = null, pendingResume = 0, lastSaved = 0;
+  const posKey = (k) => 'pl-pos:' + k;
+  function getPos(k) { try { return +localStorage.getItem(posKey(k)) || 0; } catch (e) { return 0; } }
+  function setPos(k, t) { try { localStorage.setItem(posKey(k), String(Math.floor(t))); } catch (e) {} }
+  // the normal player (index of this same artifact) reads these positions too; save the exact
+  // spot when leaving instead of the last 5-second mark.
+  function savePosNow() { if (currentKey && !pendingResume && V.currentTime > 0 && !V.ended) setPos(currentKey, V.currentTime); }
+  window.addEventListener('pagehide', savePosNow);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') savePosNow(); });
+  function openNormal() {
+    savePosNow(); exitFs();
+    let back = './';
+    try { back = sessionStorage.getItem('pl-index') || back; } catch (e) {}
+    location.assign(back);
+  }
+  $('btnNormal').onclick = openNormal;
+  $('btnNormal2').onclick = openNormal;
+
+  async function start() {
+    enterFs();   // must run inside the tap on Start, before anything is awaited
+    const deText = files.de ? await files.de.text() : '';
+    const enText = files.en ? await files.en.text() : '';
+    let de = deText ? parseSubs(deText) : [];
+    const en = enText ? parseSubs(enText) : [];
+    if (!de.length && en.length) de = en.map((c) => ({ s: c.s, e: c.e, t: '', tr: c.t }));
+    else pairTranslation(de, en);
+    if (!de.length) { exitFs(); $('nameDe').textContent = 'No subtitle lines were found in that file.'; return; }
+    cues = de;
+    currentKey = 'f:' + files.video.name + ':' + files.video.size;
+    pendingResume = getPos(currentKey);
+    lastSaved = pendingResume; lastTime = 0; failures = 0; replayAfterLoad = true;
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(files.video);
+    V.src = objectUrl;
+    ptr = 0; shown = -1; mode = 'idle';
+    hideText();
+    $('setup').hidden = true; $('lost').hidden = true; closeMenu();
+    $('screen').hidden = false; document.body.classList.add('playing');
+    $('startHint').hidden = false;
+    layoutSubs();
+  }
+  $('startBtn').onclick = start;
+  $('btnFiles').onclick = () => {
+    V.pause(); clearTimeout(timer); dropResumeAt(); mode = 'idle';
+    closeMenu(); exitFs();
+    $('screen').hidden = true; document.body.classList.remove('playing');
+    $('setup').hidden = false;
+  };
+
+  // ---------- settings ----------
+  const secs = (v) => v.toFixed(2) + ' s';
+  const sliders = { ppc: secs, offset: secs, minPause: secs, lead: secs, lag: secs, subSize: (v) => Math.round(v * 100) + '%' };
+  for (const k of Object.keys(sliders)) {
+    const el = $(k);
+    el.value = S[k]; $(k + 'Out').textContent = sliders[k](+S[k]);
+    el.oninput = () => {
+      S[k] = +el.value; $(k + 'Out').textContent = sliders[k](S[k]); save();
+      if ((k === 'lead' || k === 'lag') && cues.length) setPtr(resumeAt !== null ? resumeAt : V.currentTime);
+      if (k === 'subSize') layoutSubs();
+    };
+  }
+  const redraw = () => { if (shown >= 0 && textShown) showCue(shown); };
+  $('showEn').checked = !!S.showEn;
+  $('showEn').onchange = (e) => { S.showEn = e.target.checked; save(); redraw(); };
+  $('showDe').checked = !!S.showDe;
+  $('showDe').onchange = (e) => { S.showDe = e.target.checked; save(); redraw(); };
+  $('subBox').checked = !!S.subBox;
+  $('subBox').onchange = (e) => { S.subBox = e.target.checked; save(); layoutSubs(); };
+  $('swipe').checked = !!S.swipe;
+  $('swipe').onchange = (e) => { S.swipe = e.target.checked; save(); };
+  $('landscape').checked = !!S.landscape;
+  $('landscape').onchange = (e) => {
+    S.landscape = e.target.checked; save();
+    if (S.landscape) { if (fsElement()) lockOrientation(); }
+    else try { screen.orientation.unlock(); } catch (err) {}
+  };
+  $('manual').value = S.manual ? 'manual' : 'timed';
+  $('manual').onchange = (e) => {
+    S.manual = e.target.value === 'manual'; save();
+    if (S.manual && mode === 'reading') lock();
+  };
+  $('primedOn').checked = !!S.primed;
+  $('primedOn').onchange = (e) => {
+    S.primed = e.target.checked; save();
+    if (S.primed) { setPtr(V.currentTime); hideText(); }
+    else { clearTimeout(timer); dropResumeAt(); mode = 'idle'; const i = cueAt(V.currentTime); if (i >= 0) showCue(i); else hideText(); }
+  };
+  $('speed').value = String(S.speed);
+  if (!$('speed').value) $('speed').value = '1';
+  $('speed').onchange = (e) => { S.speed = +e.target.value; V.playbackRate = S.speed; save(); };
+  syncFs();
+
+  // test hook
+  window.__pl = {
+    setFiles: (f) => { Object.assign(files, f); refreshSlots(); return start(); },
+    state: () => ({ mode, ptr, shown, t: V.currentTime, paused: V.paused, text: textShown ? ($('de').hidden ? '' : $('de').textContent) + '|' + ($('en').hidden ? '' : $('en').textContent) : '' }),
+  };
+})();
+</script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});</script>
+</body>
+</html>
