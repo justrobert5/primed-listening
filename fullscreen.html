@@ -209,7 +209,7 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
   <div id="lost" class="lost" hidden>
     <div class="lost-card">
       <p id="lostMsg"></p>
-      <div class="row"><button id="btnRelink" class="primary">Choose the video again</button></div>
+      <div class="row"><button id="btnRelink" class="primary">Choose the video again</button><button id="btnSkip" hidden>Skip 1 minute</button></div>
     </div>
   </div>
 
@@ -551,7 +551,7 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
     if (mode === 'idle' && S.primed) hideText();
   });
   V.addEventListener('ended', () => { if (currentKey) setPos(currentKey, 0); });
-  V.addEventListener('error', () => { if (V.getAttribute('src')) recover(); });
+  V.addEventListener('error', () => { if (V.getAttribute('src')) { errCode = V.error ? V.error.code : 0; recover(); } });
   V.addEventListener('timeupdate', () => {
     if (!pendingResume && V.currentTime > 0) lastTime = V.currentTime;
     if (currentKey && !pendingResume && Math.abs(V.currentTime - lastSaved) >= 5) { lastSaved = V.currentTime; setPos(currentKey, V.currentTime); }
@@ -663,21 +663,29 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
   // this page's access to the picked file. Reload the same file at the same spot instead of
   // giving up; only if the file can no longer be read, ask for the video again (subtitles stay).
   let lastTime = 0, playWanted = 0, replayAfterLoad = false;
-  let failures = 0, lastFail = 0, recovering = false, recoverOnShow = false, lostAt = 0;
+  // If the same spot fails again and again, the copy on the phone is most likely damaged there:
+  // jump a little further past it each time instead of reloading into the same broken bit.
+  let failures = 0, lastFail = 0, failAt = -1, recovering = false, recoverOnShow = false, lostAt = 0, errCode = 0;
+  const SKIPS = [5, 15, 40];
   async function recover() {
     if (recovering || !files.video) return;
     if (document.visibilityState !== 'visible') { recoverOnShow = true; return; }
     const t = V.currentTime || lastTime;
     const replay = Date.now() - playWanted < 3000;
-    if (Date.now() - lastFail > 60000) failures = 0;
+    if (Date.now() - lastFail > 60000 || failAt < 0 || Math.abs(t - failAt) > 90) { failures = 0; failAt = t; }
     lastFail = Date.now();
-    if (++failures > 2) return showLost(t, 'This video keeps stopping with an error.');
+    failures++;
     recovering = true;
     let readable = true;
     try { await files.video.slice(0, 1).arrayBuffer(); } catch (e) { readable = false; }
     recovering = false;
-    if (!readable) return showLost(t, 'The phone stopped letting this page read the video.');
-    loadVideo(files.video, t, replay);
+    if (!readable) return showLost(t, 'The phone stopped letting this page read the video. Choose the same video again to carry on from ' + fmt(t) + '.', false);
+    if (failures === 1) return loadVideo(files.video, t, replay);
+    const skip = SKIPS[failures - 2];
+    if (skip === undefined) return showLost(failAt, 'The video file on the phone seems to be damaged around ' + fmt(failAt) + ' (error ' + errCode + '). Copy it to the phone again and choose it here, or skip a minute ahead.', true);
+    const to = Math.max(t + 2, failAt + skip);
+    flash('Skipped a broken bit: ' + fmt(failAt) + ' → ' + fmt(to));
+    loadVideo(files.video, to, true);
   }
   function loadVideo(file, t, replay) {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -686,13 +694,15 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
     replayAfterLoad = replay;
     V.src = objectUrl;
   }
-  function showLost(t, why) {
+  function showLost(t, msg, canSkip) {
     lostAt = t;
     V.pause(); clearTimeout(timer); mode = 'idle';
-    $('lostMsg').textContent = why + ' Choose the same video again to carry on from ' + fmt(t) + '.';
+    $('lostMsg').textContent = msg;
+    $('btnSkip').hidden = !canSkip;
     $('lost').hidden = false;
   }
   $('btnRelink').onclick = () => pick('relink');
+  $('btnSkip').onclick = () => { $('lost').hidden = true; failures = 0; failAt = -1; loadVideo(files.video, lostAt + 60, true); };
 
   document.addEventListener('keydown', (e) => {
     if ($('screen').hidden) return;
@@ -726,7 +736,7 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
       if (!list[0]) return;
       files.video = list[0];
       currentKey = 'f:' + files.video.name + ':' + files.video.size;
-      $('lost').hidden = true; failures = 0;
+      $('lost').hidden = true; failures = 0; failAt = -1;
       loadVideo(files.video, lostAt, false);
     } else if (pickMode === 'all') {
       for (const f of list) {
