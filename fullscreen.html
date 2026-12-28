@@ -167,6 +167,7 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
 @media (prefers-reduced-motion: no-preference) {
   .pill { transition: opacity .25s; }
 }
+  a.cards { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; color: inherit; font: inherit; text-underline-offset: 4px; }
 </style>
 </head>
 <body>
@@ -186,6 +187,7 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
     </ul>
     <p class="hint">In the picker you can select the .mp4 and both .srt files together. Names ending in .en.srt are treated as English.</p>
     <div class="row"><button id="startBtn" class="primary" disabled>Start</button></div>
+    <div class="row" id="toCards" hidden><a id="cardsBtn" class="cards" target="_blank" rel="noopener">Send what I watched to my cards</a></div>
   </section>
   <section class="panel" aria-label="How to control the video">
     <ul class="gestures">
@@ -570,28 +572,48 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
   });
 
   // ---------- gestures: tap = pause/play, hold = menu, swipe = line ----------
-  const HOLD_MS = 550;
-  let g = null;
+  // The line changes as soon as the finger has clearly moved sideways, not when it is lifted:
+  // Android can take the touch over in the middle of a swipe (pointercancel near a screen edge),
+  // and then the lift never arrives. Each finger is followed separately, so a thumb or palm
+  // resting on the screen doesn't swallow the swipe.
+  const HOLD_MS = 550, SWIPE_PX = 30;
+  const touches = new Map();
+  let newest = null;
   const tap = $('tap');
+  function trySwipe(g, x, y) {
+    const dx = x - g.x, dy = y - g.y;
+    if (g.done || Math.abs(dx) < SWIPE_PX || Math.abs(dx) <= Math.abs(dy)) return;
+    g.done = true;
+    for (const o of touches.values()) clearTimeout(o.timer);
+    if (S.swipe) { if (dx < 0) nextLine(); else prevLine(); }
+  }
   tap.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    g = { id: e.pointerId, x: e.clientX, y: e.clientY, held: false };
-    g.timer = setTimeout(() => { if (g) { g.held = true; openMenu(); } }, HOLD_MS);
+    for (const o of touches.values()) clearTimeout(o.timer);
+    const g = { x: e.clientX, y: e.clientY, done: false };
+    g.timer = setTimeout(() => { if (!g.done) { g.done = true; openMenu(); } }, HOLD_MS);
+    touches.set(e.pointerId, g);
+    newest = g;
   });
   tap.addEventListener('pointermove', (e) => {
-    if (!g || e.pointerId !== g.id) return;
+    const g = touches.get(e.pointerId);
+    if (!g) return;
     if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > 12) clearTimeout(g.timer);
+    trySwipe(g, e.clientX, e.clientY);
   });
   tap.addEventListener('pointerup', (e) => {
-    if (!g || e.pointerId !== g.id) return;
+    const g = touches.get(e.pointerId);
+    if (!g) return;
     clearTimeout(g.timer);
-    const dx = e.clientX - g.x, dy = e.clientY - g.y, held = g.held;
-    g = null;
-    if (held) return;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { if (S.swipe) { if (dx < 0) nextLine(); else prevLine(); } return; }
-    if (Math.hypot(dx, dy) < 16) toggle();
+    touches.delete(e.pointerId);
+    trySwipe(g, e.clientX, e.clientY);
+    if (!g.done && g === newest && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 16) toggle();
   });
-  tap.addEventListener('pointercancel', () => { if (g) clearTimeout(g.timer); g = null; });
+  tap.addEventListener('pointercancel', (e) => {
+    const g = touches.get(e.pointerId);
+    if (g) clearTimeout(g.timer);
+    touches.delete(e.pointerId);
+  });
   $('screen').addEventListener('contextmenu', (e) => { if (e.target === tap) e.preventDefault(); });
 
   // ---------- menu ----------
@@ -624,7 +646,11 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
   // ---------- full screen ----------
   const fsEnabled = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
   const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+  // Opened from the home-screen icon the app is already full screen; asking again only makes
+  // Chrome put up its "full screen" notice, which can get stuck on screen.
+  const appIsFullscreen = () => { try { return matchMedia('(display-mode: fullscreen)').matches; } catch (e) { return false; } };
   function enterFs() {
+    if (appIsFullscreen()) { lockOrientation(); return; }
     const el = document.documentElement;
     const req = el.requestFullscreen || el.webkitRequestFullscreen;
     if (!fsEnabled || !req) return;
@@ -641,8 +667,9 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
     try { const p = (document.exitFullscreen || document.webkitExitFullscreen).call(document); if (p && p.catch) p.catch(() => {}); } catch (e) {}
   }
   function syncFs() {
-    $('btnFs').hidden = !fsEnabled;
-    $('fsNote').hidden = fsEnabled;
+    const inApp = appIsFullscreen();
+    $('btnFs').hidden = !fsEnabled || inApp;
+    $('fsNote').hidden = fsEnabled || inApp;
     $('btnFs').textContent = fsElement() ? 'Leave full screen' : 'Full screen';
   }
   $('btnFs').onclick = () => { if (fsElement()) exitFs(); else { enterFs(); closeMenu(); } };
@@ -806,6 +833,55 @@ button.small { min-height: 36px; padding: 0 12px; font-size: .9rem; }
     $('screen').hidden = true; document.body.classList.remove('playing');
     $('setup').hidden = false;
   };
+
+  // ---------- what was really played, for the vocabulary cards ----------
+  // Kept on this phone only: { day: { video size in base 36: [[from, to], ...] } }. The button on the start screen
+  // hands the last two days to the cards page inside its link (day, size and minutes; no names).
+  const CARDS = 'https://claude.ai/artifact/1ptdrkssrcfJtKSerHpnWN';
+  let run = null, playedAt = -1;
+  const dayNo = () => { const d = new Date(Date.now() - 4 * 36e5); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5); };
+  function readLog() { try { return JSON.parse(localStorage.getItem('pl-log')) || {}; } catch (e) { return {}; } }
+  function joined(list, gap) {
+    const out = [];
+    for (const [a, b] of list.slice().sort((x, y) => x[0] - y[0])) {
+      const l = out[out.length - 1];
+      if (l && a - l[1] <= gap) l[1] = Math.max(l[1], b); else out.push([a, b]);
+    }
+    return out;
+  }
+  function flushPlayed() {
+    if (!run || run[1] - run[0] < 1) return;
+    const log = readLog(), d = dayNo(), day = log[d] = log[d] || {};
+    day[run[2]] = joined((day[run[2]] || []).concat([[Math.floor(run[0]), Math.ceil(run[1])]]), 5);
+    for (const k of Object.keys(log)) if (+k < d - 7) delete log[k];
+    try { localStorage.setItem('pl-log', JSON.stringify(log)); } catch (e) {}
+    run = [run[1], run[1], run[2]];
+  }
+  function notePlayed() {
+    const t = V.currentTime, from = playedAt; playedAt = t;
+    if (!currentKey || pendingResume || from < 0 || t <= from || t - from > 4) return;   // a jump is not playing
+    const id = (+currentKey.split(':').pop()).toString(36);
+    if (!run || run[2] !== id || Math.abs(run[1] - from) > .01) { flushPlayed(); run = [from, t, id]; } else run[1] = t;
+    if (run[1] - run[0] >= 5) flushPlayed();
+  }
+  function cardsLink() {
+    const log = readLog(), d = dayNo();
+    for (let gap = 60; ; gap *= 2) {
+      let s = 'w';
+      for (const k of [d, d - 1]) for (const id of Object.keys(log[k] || {}))
+        s += '--' + k.toString(36) + '-' + id + joined(log[k][id], gap).map((r) => '-' + Math.floor(r[0] / 10).toString(36) + '-' + Math.ceil(r[1] / 10).toString(36)).join('');
+      if (s.length <= 240 || gap > 20000) return s === 'w' ? '' : CARDS + '#' + s;
+    }
+  }
+  function refreshCards() { flushPlayed(); const u = cardsLink(); $('toCards').hidden = !u; if (u) $('cardsBtn').href = u; }
+  V.addEventListener('timeupdate', notePlayed);
+  for (const e of ['pause', 'seeking', 'ended']) V.addEventListener(e, flushPlayed);
+  V.addEventListener('emptied', () => { flushPlayed(); playedAt = -1; });
+  window.addEventListener('pagehide', flushPlayed);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPlayed(); else refreshCards(); });
+  $('cardsBtn').addEventListener('click', () => { refreshCards(); try { navigator.clipboard.writeText($('cardsBtn').href).catch(() => {}); } catch (e) {} });
+  $('btnFiles').addEventListener('click', refreshCards);
+  refreshCards();
 
   // ---------- settings ----------
   const secs = (v) => v.toFixed(2) + ' s';
